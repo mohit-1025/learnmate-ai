@@ -31,49 +31,59 @@ function hashAccent(name: string): string {
   return CUSTOM_ACCENTS[Math.abs(hash) % CUSTOM_ACCENTS.length] ?? ACCENT_FALLBACK;
 }
 
-export function createSubject(name: string): SubjectRow {
+export async function createSubject(name: string): Promise<SubjectRow> {
   const base = slugify(name);
   let slug = base;
   let suffix = 2;
-  while (db.prepare("SELECT 1 FROM subjects WHERE slug = ?").get(slug)) {
+  while (await db.prepare("SELECT 1 FROM subjects WHERE slug = ?").get(slug)) {
     slug = `${base}-${suffix++}`;
   }
   const position = (
-    db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS p FROM subjects").get() as { p: number }
-  ).p;
+    await db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS p FROM subjects").get<{ p: number }>()
+  )!.p;
   const id = newId();
   const description = "Custom subject — topics, lessons and questions are prepared with AI and live web research.";
   const accent = hashAccent(name);
-  db.prepare(
-    `INSERT INTO subjects (id, slug, name, description, icon, accent, position)
+  await db
+    .prepare(
+      `INSERT INTO subjects (id, slug, name, description, icon, accent, position)
      VALUES (?, ?, ?, ?, 'Globe2', ?, ?)`
-  ).run(id, slug, name, description, accent, position);
+    )
+    .run(id, slug, name, description, accent, position);
   return { id, slug, name, description, icon: "Globe2", accent, position };
 }
 
 /** Find an existing catalog subject by name/slug, or create one without topics. */
-export function getOrCreateSubject(
+export async function getOrCreateSubject(
   name: string
-): { subject: SubjectRow & { topics: TopicRow[] }; created: boolean } {
+): Promise<{ subject: SubjectRow & { topics: TopicRow[] }; created: boolean }> {
   const clean = name.trim();
   if (clean.length < 2) throw new ApiError(400, "Subject names need at least 2 characters.");
   if (clean.length > 80) throw new ApiError(400, "Subject names are limited to 80 characters.");
-  const existing = getSubject(clean) ?? findSubjectByName(clean);
+  const existing = (await getSubject(clean)) ?? (await findSubjectByName(clean));
   if (existing) return { subject: existing, created: false };
-  return { subject: { ...createSubject(clean), topics: [] }, created: true };
+  return { subject: { ...(await createSubject(clean)), topics: [] }, created: true };
 }
 
-function createTopic(subjectId: string, name: string, description?: string): TopicRow {
+async function createTopic(
+  subjectId: string,
+  name: string,
+  description?: string
+): Promise<TopicRow> {
   let slug = slugify(name);
   let suffix = 2;
-  while (db.prepare("SELECT 1 FROM topics WHERE subject_id = ? AND slug = ?").get(subjectId, slug)) {
+  while (
+    await db
+      .prepare("SELECT 1 FROM topics WHERE subject_id = ? AND slug = ?")
+      .get(subjectId, slug)
+  ) {
     slug = `${slugify(name)}-${suffix++}`;
   }
   const position = (
-    db
+    await db
       .prepare("SELECT COALESCE(MAX(position), 0) + 1 AS p FROM topics WHERE subject_id = ?")
-      .get(subjectId) as { p: number }
-  ).p;
+      .get<{ p: number }>(subjectId)
+  )!.p;
   const row: TopicRow = {
     id: newId(),
     subject_id: subjectId,
@@ -82,15 +92,21 @@ function createTopic(subjectId: string, name: string, description?: string): Top
     description: description?.trim() || `${name} — added from your learning request.`,
     position,
   };
-  db.prepare(
-    `INSERT INTO topics (id, subject_id, slug, name, description, position)
+  await db
+    .prepare(
+      `INSERT INTO topics (id, subject_id, slug, name, description, position)
      VALUES (?, ?, ?, ?, ?, ?)`
-  ).run(row.id, row.subject_id, row.slug, row.name, row.description, row.position);
+    )
+    .run(row.id, row.subject_id, row.slug, row.name, row.description, row.position);
   return row;
 }
 
 /** Add an AI/web-prepared topic to a subject (used when enrolling new subjects). */
-export function addTopicToSubject(subjectId: string, name: string, description: string): TopicRow {
+export async function addTopicToSubject(
+  subjectId: string,
+  name: string,
+  description: string
+): Promise<TopicRow> {
   return createTopic(subjectId, name, description);
 }
 
@@ -99,18 +115,18 @@ export function addTopicToSubject(subjectId: string, name: string, description: 
  * when they exist; otherwise a catalog row is created so assessments,
  * performance history, roadmap items and analytics keep working.
  */
-export function resolveSubjectContext(
+export async function resolveSubjectContext(
   subjectInput: string,
   topicInput: string
-): ResolvedSubjectContext {
+): Promise<ResolvedSubjectContext> {
   const subjectName = subjectInput.trim();
   if (!subjectName) throw new ApiError(400, "Choose a subject to continue.");
   if (subjectName.length > 80) throw new ApiError(400, "Subject names are limited to 80 characters.");
 
   let createdSubject = false;
-  let subject = getSubject(subjectName) ?? findSubjectByName(subjectName);
+  let subject = (await getSubject(subjectName)) ?? (await findSubjectByName(subjectName));
   if (!subject) {
-    subject = { ...createSubject(subjectName), topics: [] };
+    subject = { ...(await createSubject(subjectName)), topics: [] };
     createdSubject = true;
   }
 
@@ -129,7 +145,7 @@ export function resolveSubjectContext(
 
   if (isMixed) {
     if (!subject.topics.length) {
-      const topicRow = createTopic(subject.id, "Overview");
+      const topicRow = await createTopic(subject.id, "Overview");
       return {
         subject: { ...subject, topics: [topicRow] },
         topic: topicRow.name,
@@ -163,7 +179,7 @@ export function resolveSubjectContext(
   // Dynamic subjects keep their topic list in the catalog so roadmap and
   // per-topic analytics can track free-form topics too.
   if (!subject.topics.length) {
-    const topicRow = createTopic(subject.id, topicName);
+    const topicRow = await createTopic(subject.id, topicName);
     return {
       subject: { ...subject, topics: [topicRow] },
       topic: topicRow.name,

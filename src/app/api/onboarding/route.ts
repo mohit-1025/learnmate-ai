@@ -18,16 +18,16 @@ export const POST = route(async (req) => {
   const user = await requireApiUser();
   const input = await parseBody(req, schema);
 
-  const existing = getProfile(user.id);
+  const existing = await getProfile(user.id);
   const wasComplete = existing?.onboardingComplete ?? false;
 
   if (input.name && input.name !== user.name) {
-    db.prepare("UPDATE users SET name = ? WHERE id = ?").run(input.name, user.id);
+    await db.prepare("UPDATE users SET name = ? WHERE id = ?").run(input.name, user.id);
   }
 
   // Subjects now live in My Subjects (user_subjects); the legacy profile column
   // is intentionally left untouched for existing learners.
-  db.prepare(
+  await db.prepare(
     `INSERT INTO profiles (user_id, education_level, branch, knowledge_level, explanation_style,
        learning_goals, onboarding_complete, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, 1, datetime('now'))
@@ -49,7 +49,7 @@ export const POST = route(async (req) => {
   );
 
   if (!wasComplete) {
-    db.prepare(
+    await db.prepare(
       `INSERT INTO activities (id, user_id, kind, title, detail, duration_min)
        VALUES (?, ?, 'onboarding', ?, ?, 0)`
     ).run(
@@ -60,5 +60,5 @@ export const POST = route(async (req) => {
     );
   }
 
-  return NextResponse.json({ profile: getProfile(user.id) });
+  return NextResponse.json({ profile: await getProfile(user.id) });
 });

@@ -4,11 +4,10 @@ import { getProfile } from "./auth";
 import { generateQuestions, gradeObjective, evaluateShortAnswers } from "./ai/assessment";
 import { generateFeedback, type FeedbackResult } from "./ai/analyst";
 import {
+  applyAssessmentPerformance,
   ensureRoadmap,
-  recordAssessmentPerformance,
   seedSubjectRecommendation,
   type PerformanceUpdate,
-  type TopicScore,
 } from "./adaptive";
 import { resolveSubjectContext } from "./subject-registry";
 import { getEnrolledSubject } from "./user-subjects";
@@ -117,20 +116,20 @@ export function assessmentSummary(row: AssessmentRow): AssessmentSummaryDto {
   };
 }
 
-export function listAssessments(userId: string, kind?: AssessmentKind) {
+export async function listAssessments(userId: string, kind?: AssessmentKind) {
   const rows = kind
-    ? (db
+    ? await db
         .prepare(
           `SELECT * FROM assessments WHERE user_id = ? AND kind = ?
            ORDER BY created_at DESC LIMIT 40`
         )
-        .all(userId, kind) as AssessmentRow[])
-    : (db
+        .all<AssessmentRow>(userId, kind)
+    : await db
         .prepare(
           `SELECT * FROM assessments WHERE user_id = ?
            ORDER BY created_at DESC LIMIT 40`
         )
-        .all(userId) as AssessmentRow[]);
+        .all<AssessmentRow>(userId);
   return rows.map(assessmentSummary);
 }
 
@@ -139,18 +138,18 @@ export async function createAssessment(
   input: CreateAssessmentInput,
   kind: AssessmentKind
 ) {
-  const enrolled = getEnrolledSubject(user.id, input.subject);
+  const enrolled = await getEnrolledSubject(user.id, input.subject);
   if (!enrolled) {
     throw new ApiError(
       403,
       "Add this subject to My Subjects before starting an assessment."
     );
   }
-  const ctx = resolveSubjectContext(enrolled.name, input.topic);
+  const ctx = await resolveSubjectContext(enrolled.name, input.topic);
 
   if (ctx.createdSubject || ctx.createdTopic) {
-    ensureRoadmap(user.id, [ctx.subject.slug]);
-    seedSubjectRecommendation(user.id, ctx.subject.slug);
+    await ensureRoadmap(user.id, [ctx.subject.slug]);
+    await seedSubjectRecommendation(user.id, ctx.subject.slug);
   }
 
   const { questions, source } = await generateQuestions({
@@ -168,19 +167,12 @@ export async function createAssessment(
   }
 
   const assessmentId = newId();
-  const insertAssessment = db.prepare(
-    `INSERT INTO assessments (id, user_id, kind, subject_id, subject_name, topic, difficulty,
-       question_count, status, source, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, datetime('now'))`
-  );
-  const insertQuestion = db.prepare(
-    `INSERT INTO questions (id, assessment_id, position, type, prompt, options, correct_answer,
-       explanation, topic, difficulty)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  );
 
-  db.transaction(() => {
-    insertAssessment.run(
+  await db.transaction(async (tx) => {
+    await tx.run(
+      `INSERT INTO assessments (id, user_id, kind, subject_id, subject_name, topic, difficulty,
+       question_count, status, source, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, datetime('now'))`,
       assessmentId,
       user.id,
       kind,
@@ -191,8 +183,12 @@ export async function createAssessment(
       questions.length,
       source
     );
-    questions.forEach((q, index) => {
-      insertQuestion.run(
+    for (let index = 0; index < questions.length; index++) {
+      const q = questions[index];
+      await tx.run(
+        `INSERT INTO questions (id, assessment_id, position, type, prompt, options, correct_answer,
+       explanation, topic, difficulty)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         newId(),
         assessmentId,
         index,
@@ -204,15 +200,15 @@ export async function createAssessment(
         q.topic,
         q.difficulty
       );
-    });
-  })();
+    }
+  });
 
-  const row = db
+  const row = (await db
     .prepare("SELECT * FROM assessments WHERE id = ?")
-    .get(assessmentId) as AssessmentRow;
-  const questionRows = db
+    .get<AssessmentRow>(assessmentId))!;
+  const questionRows = await db
     .prepare("SELECT * FROM questions WHERE assessment_id = ? ORDER BY position")
-    .all(assessmentId) as QuestionRow[];
+    .all<QuestionRow>(assessmentId);
 
   return {
     assessment: assessmentSummary(row),
@@ -221,15 +217,15 @@ export async function createAssessment(
   };
 }
 
-export function getAssessmentDetail(userId: string, assessmentId: string) {
-  const row = db
+export async function getAssessmentDetail(userId: string, assessmentId: string) {
+  const row = await db
     .prepare("SELECT * FROM assessments WHERE id = ? AND user_id = ?")
-    .get(assessmentId, userId) as AssessmentRow | undefined;
+    .get<AssessmentRow>(assessmentId, userId);
   if (!row) throw new ApiError(404, "Assessment not found.");
 
-  const questionRows = db
+  const questionRows = await db
     .prepare("SELECT * FROM questions WHERE assessment_id = ? ORDER BY position")
-    .all(assessmentId) as QuestionRow[];
+    .all<QuestionRow>(assessmentId);
 
   if (row.status !== "completed") {
     return {
@@ -239,9 +235,9 @@ export function getAssessmentDetail(userId: string, assessmentId: string) {
     };
   }
 
-  const answerRows = db
+  const answerRows = await db
     .prepare("SELECT * FROM answers WHERE assessment_id = ?")
-    .all(assessmentId) as AnswerRow[];
+    .all<AnswerRow>(assessmentId);
   const answerMap = new Map(answerRows.map((a) => [a.question_id, a]));
 
   const graded = questionRows.map((q) => {
@@ -305,17 +301,17 @@ export async function submitAssessment(
   assessmentId: string,
   submitted: SubmittedAnswers
 ) {
-  const row = db
+  const row = await db
     .prepare("SELECT * FROM assessments WHERE id = ? AND user_id = ?")
-    .get(assessmentId, userId) as AssessmentRow | undefined;
+    .get<AssessmentRow>(assessmentId, userId);
   if (!row) throw new ApiError(404, "Assessment not found.");
   if (row.status === "completed") {
     throw new ApiError(409, "This assessment has already been submitted.");
   }
 
-  const questionRows = db
+  const questionRows = await db
     .prepare("SELECT * FROM questions WHERE assessment_id = ? ORDER BY position")
-    .all(assessmentId) as QuestionRow[];
+    .all<QuestionRow>(assessmentId);
   if (!questionRows.length) throw new ApiError(409, "This assessment has no questions.");
 
   const answerMap = new Map<string, string>();
@@ -355,7 +351,10 @@ export async function submitAssessment(
   }
 
   // Qualitative AI grading for short answers (deterministic heuristic as fallback).
-  const evaluations = await evaluateShortAnswers(shortAnswerItems, getProfile(userId));
+  const evaluations = await evaluateShortAnswers(
+    shortAnswerItems,
+    await getProfile(userId)
+  );
   for (const [questionId, evaluation] of evaluations) {
     const current = graded.get(questionId);
     if (!current) continue;
@@ -385,7 +384,7 @@ export async function submitAssessment(
   }));
 
   const feedback = await generateFeedback({
-    profile: getProfile(userId),
+    profile: await getProfile(userId),
     subject: row.subject_name,
     topic: row.topic,
     score,
@@ -394,23 +393,21 @@ export async function submitAssessment(
     difficulty: row.difficulty,
   });
 
-  const elapsedRow = db
+  const elapsedRow = (await db
     .prepare(
       "SELECT (julianday('now') - julianday(created_at)) * 24 * 60 AS minutes FROM assessments WHERE id = ?"
     )
-    .get(assessmentId) as { minutes: number };
+    .get<{ minutes: number }>(assessmentId))!;
   const durationMin = Math.min(90, Math.max(1, Math.round(elapsedRow.minutes || total)));
 
   let performance: PerformanceUpdate[] = [];
-  const insertAnswer = db.prepare(
-    `INSERT INTO answers (id, assessment_id, question_id, user_answer, is_correct, ai_feedback)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  );
 
-  db.transaction(() => {
+  await db.transaction(async (tx) => {
     for (const q of questionRows) {
       const g = graded.get(q.id)!;
-      insertAnswer.run(
+      await tx.run(
+        `INSERT INTO answers (id, assessment_id, question_id, user_answer, is_correct, ai_feedback)
+     VALUES (?, ?, ?, ?, ?, ?)`,
         newId(),
         assessmentId,
         q.id,
@@ -419,12 +416,17 @@ export async function submitAssessment(
         g.feedback
       );
     }
-    db.prepare(
+    await tx.run(
       `UPDATE assessments SET status = 'completed', score = ?, correct_count = ?, total_count = ?,
-         feedback = ?, completed_at = datetime('now') WHERE id = ?`
-    ).run(score, correctCount, total, JSON.stringify(feedback), assessmentId);
+         feedback = ?, completed_at = datetime('now') WHERE id = ?`,
+      score,
+      correctCount,
+      total,
+      JSON.stringify(feedback),
+      assessmentId
+    );
 
-    performance = recordAssessmentPerformance({
+    performance = await applyAssessmentPerformance(tx, {
       userId,
       subjectId: row.subject_id,
       subjectName: row.subject_name,
@@ -436,10 +438,9 @@ export async function submitAssessment(
       })),
     });
 
-    db.prepare(
+    await tx.run(
       `INSERT INTO activities (id, user_id, kind, title, detail, topic, subject, duration_min)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       newId(),
       userId,
       row.kind,
@@ -449,7 +450,7 @@ export async function submitAssessment(
       row.subject_name,
       durationMin
     );
-  })();
+  });
 
   const gradedQuestions = questionRows.map((q) => {
     const g = graded.get(q.id)!;

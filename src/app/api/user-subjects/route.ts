@@ -19,7 +19,7 @@ const MAX_SUBJECTS = 20;
 
 export const GET = route(async () => {
   const user = await requireApiUser();
-  const subjects = listUserSubjectSummaries(user.id).map((summary) => ({
+  const subjects = (await listUserSubjectSummaries(user.id)).map((summary) => ({
     slug: summary.subject.slug,
     name: summary.subject.name,
     icon: summary.subject.icon,
@@ -39,22 +39,22 @@ export const POST = route(async (req) => {
   const input = await parseBody(req, schema);
   const name = input.name.replace(/\s+/g, " ");
 
-  const { subject, created } = getOrCreateSubject(name);
+  const { subject, created } = await getOrCreateSubject(name);
 
-  if (isEnrolledSubject(user.id, subject.id)) {
+  if (await isEnrolledSubject(user.id, subject.id)) {
     throw new ApiError(409, `${subject.name} is already in My Subjects.`);
   }
 
   const count = (
-    db.prepare("SELECT COUNT(*) AS n FROM user_subjects WHERE user_id = ?").get(user.id) as {
+    await db.prepare("SELECT COUNT(*) AS n FROM user_subjects WHERE user_id = ?").get<{
       n: number;
-    }
-  ).n;
+    }>(user.id)
+  )!.n;
   if (count >= MAX_SUBJECTS) {
     throw new ApiError(400, `You can track up to ${MAX_SUBJECTS} subjects at a time.`);
   }
 
-  enrollSubject(user.id, subject.id);
+  await enrollSubject(user.id, subject.id);
 
   let preparation;
   try {
@@ -67,8 +67,8 @@ export const POST = route(async (req) => {
     preparation = { source: "fallback" as const, count: 0 };
   }
 
-  ensureRoadmap(user.id, [subject.slug]);
-  seedSubjectRecommendation(user.id, subject.slug);
+  await ensureRoadmap(user.id, [subject.slug]);
+  await seedSubjectRecommendation(user.id, subject.slug);
 
   return NextResponse.json(
     {

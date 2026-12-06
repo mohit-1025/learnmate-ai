@@ -37,13 +37,13 @@ type PerfRow = {
 };
 
 /** My Subjects is the single source of truth for what a learner can study. */
-export function subjectsForUser(userId: string): SubjectRow[] {
+export async function subjectsForUser(userId: string): Promise<SubjectRow[]> {
   return db
     .prepare(
       `SELECT s.* FROM user_subjects us JOIN subjects s ON s.id = us.subject_id
        WHERE us.user_id = ? ORDER BY us.added_at ASC, s.name ASC`
     )
-    .all(userId) as SubjectRow[];
+    .all<SubjectRow>(userId);
 }
 
 export function toSubjectMeta(row: SubjectRow): SubjectMeta {
@@ -56,15 +56,18 @@ export function toSubjectMeta(row: SubjectRow): SubjectMeta {
   };
 }
 
-function accentFor(subjectName: string): string {
-  const row = db
+async function accentFor(subjectName: string): Promise<string> {
+  const row = await db
     .prepare("SELECT accent FROM subjects WHERE name = ?")
-    .get(subjectName) as { accent: string } | undefined;
+    .get<{ accent: string }>(subjectName);
   return row?.accent ?? "#7c3aed";
 }
 
-function activeRecommendations(userId: string, limit = 4): RecommendationDto[] {
-  const rows = db
+async function activeRecommendations(
+  userId: string,
+  limit = 4
+): Promise<RecommendationDto[]> {
+  const rows = await db
     .prepare(
       `SELECT r.*, s.slug AS subject_slug, s.accent
        FROM recommendations r LEFT JOIN subjects s ON s.id = r.subject_id
@@ -73,18 +76,18 @@ function activeRecommendations(userId: string, limit = 4): RecommendationDto[] {
               OR r.subject_id IN (SELECT subject_id FROM user_subjects WHERE user_id = ?))
        ORDER BY r.priority ASC, r.created_at DESC LIMIT ?`
     )
-    .all(userId, userId, limit) as {
-    id: string;
-    kind: string;
-    title: string;
-    description: string;
-    link: string | null;
-    topic: string | null;
-    subject_id: string | null;
-    priority: number;
-    subject_slug: string | null;
-    accent: string | null;
-  }[];
+    .all<{
+      id: string;
+      kind: string;
+      title: string;
+      description: string;
+      link: string | null;
+      topic: string | null;
+      subject_id: string | null;
+      priority: number;
+      subject_slug: string | null;
+      accent: string | null;
+    }>(userId, userId, limit);
   return rows.map((r) => ({
     id: r.id,
     kind: r.kind,
@@ -99,12 +102,12 @@ function activeRecommendations(userId: string, limit = 4): RecommendationDto[] {
   }));
 }
 
-function streakDays(userId: string): number {
-  const rows = db
+async function streakDays(userId: string): Promise<number> {
+  const rows = await db
     .prepare(
       "SELECT DISTINCT date(created_at) AS d FROM activities WHERE user_id = ? ORDER BY d DESC"
     )
-    .all(userId) as { d: string }[];
+    .all<{ d: string }>(userId);
   if (!rows.length) return 0;
 
   const now = new Date();
@@ -130,8 +133,8 @@ function streakDays(userId: string): number {
   return streak;
 }
 
-function roadmapAggregate(userId: string) {
-  return db
+async function roadmapAggregate(userId: string) {
+  return (await db
     .prepare(
       `SELECT COUNT(*) AS total,
         SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed,
@@ -139,40 +142,40 @@ function roadmapAggregate(userId: string) {
         SUM(CASE WHEN status = 'needs_practice' THEN 1 ELSE 0 END) AS needs_practice
        FROM roadmap_items WHERE user_id = ? AND ${ENROLLED_FILTER}`
     )
-    .get(userId, userId) as {
-    total: number;
-    completed: number | null;
-    in_progress: number | null;
-    needs_practice: number | null;
-  };
+    .get<{
+      total: number;
+      completed: number | null;
+      in_progress: number | null;
+      needs_practice: number | null;
+    }>(userId, userId))!;
 }
 
 const ENROLLED_FILTER =
   "subject_id IN (SELECT subject_id FROM user_subjects WHERE user_id = ?)";
 
-function performanceBySubject(userId: string) {
+async function performanceBySubject(userId: string) {
   return db
     .prepare(
       `SELECT subject_name, AVG(avg_score) AS avg_score, SUM(attempts) AS attempts
        FROM topic_performance WHERE user_id = ? AND ${ENROLLED_FILTER}
        GROUP BY subject_name`
     )
-    .all(userId, userId) as { subject_name: string; avg_score: number; attempts: number }[];
+    .all<{ subject_name: string; avg_score: number; attempts: number }>(userId, userId);
 }
 
-function resultStats(userId: string) {
-  const all = db
+async function resultStats(userId: string) {
+  const all = (await db
     .prepare(
       `SELECT COUNT(*) AS n, AVG(score) AS avg_score FROM assessments
        WHERE user_id = ? AND status = 'completed' AND ${ENROLLED_FILTER}`
     )
-    .get(userId, userId) as { n: number; avg_score: number | null };
-  const quizzes = db
+    .get<{ n: number; avg_score: number | null }>(userId, userId))!;
+  const quizzes = (await db
     .prepare(
       `SELECT COUNT(*) AS n, AVG(score) AS avg_score FROM assessments
        WHERE user_id = ? AND status = 'completed' AND kind = 'quiz' AND ${ENROLLED_FILTER}`
     )
-    .get(userId, userId) as { n: number; avg_score: number | null };
+    .get<{ n: number; avg_score: number | null }>(userId, userId))!;
   return { all, quizzes };
 }
 
@@ -181,28 +184,27 @@ function round1(value: number | null | undefined): number | null {
   return Math.round(value * 10) / 10;
 }
 
-export function getDashboardData(user: AuthUser): DashboardData {
+export async function getDashboardData(user: AuthUser): Promise<DashboardData> {
   const userId = user.id;
-  const subjects = subjectsForUser(userId);
 
-  const totalActivity = db
+  const totalActivity = (await db
     .prepare(
       "SELECT COUNT(*) AS n FROM activities WHERE user_id = ? AND kind != 'onboarding'"
     )
-    .get(userId) as { n: number };
-  const { all, quizzes } = resultStats(userId);
+    .get<{ n: number }>(userId))!;
+  const { all, quizzes } = await resultStats(userId);
   const hasActivity = totalActivity.n > 0 || all.n > 0;
 
-  const roadmap = roadmapAggregate(userId);
-  const minutesRow = db
+  const roadmap = await roadmapAggregate(userId);
+  const minutesRow = (await db
     .prepare(
       "SELECT COALESCE(SUM(duration_min), 0) AS minutes FROM activities WHERE user_id = ? AND kind != 'onboarding'"
     )
-    .get(userId) as { minutes: number };
+    .get<{ minutes: number }>(userId))!;
 
-  const perfBySubject = performanceBySubject(userId);
+  const perfBySubject = await performanceBySubject(userId);
 
-  const subjectCards = db
+  const subjectCards = await db
     .prepare(
       `SELECT s.slug, s.name, s.accent,
          COUNT(r.id) AS total,
@@ -212,15 +214,15 @@ export function getDashboardData(user: AuthUser): DashboardData {
        FROM roadmap_items r JOIN subjects s ON s.id = r.subject_id
        WHERE r.user_id = ? GROUP BY r.subject_id ORDER BY s.position`
     )
-    .all(userId) as {
-    slug: string;
-    name: string;
-    accent: string;
-    total: number;
-    completed: number | null;
-    needs: number | null;
-    inprog: number | null;
-  }[];
+    .all<{
+      slug: string;
+      name: string;
+      accent: string;
+      total: number;
+      completed: number | null;
+      needs: number | null;
+      inprog: number | null;
+    }>(userId);
 
   const subjectProgress: SubjectProgressDto[] = subjectCards.map((s) => {
     const perf = perfBySubject.find((p) => p.subject_name === s.name);
@@ -237,46 +239,49 @@ export function getDashboardData(user: AuthUser): DashboardData {
     };
   });
 
-  const subjectPerformance = perfBySubject
-    .filter((p) => p.attempts > 0)
-    .map((p) => ({
-      subject: p.subject_name,
-      accent: accentFor(p.subject_name),
-      avgScore: round1(p.avg_score) ?? 0,
-      attempts: p.attempts,
-    }))
-    .sort((a, b) => b.avgScore - a.avgScore);
+  const subjectPerformance = (
+    await Promise.all(
+      perfBySubject
+        .filter((p) => p.attempts > 0)
+        .map(async (p) => ({
+          subject: p.subject_name,
+          accent: await accentFor(p.subject_name),
+          avgScore: round1(p.avg_score) ?? 0,
+          attempts: p.attempts,
+        }))
+    )
+  ).sort((a, b) => b.avgScore - a.avgScore);
 
-  const recentActivities = db
+  const recentActivities = await db
     .prepare(
       `SELECT id, kind, title, detail, subject, topic, duration_min, created_at
        FROM activities WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 6`
     )
-    .all(userId) as {
-    id: string;
-    kind: string;
-    title: string;
-    detail: string | null;
-    subject: string | null;
-    topic: string | null;
-    duration_min: number;
-    created_at: string;
-  }[];
+    .all<{
+      id: string;
+      kind: string;
+      title: string;
+      detail: string | null;
+      subject: string | null;
+      topic: string | null;
+      duration_min: number;
+      created_at: string;
+    }>(userId);
 
-  const weakRows = db
+  const weakRows = await db
     .prepare(
       `SELECT topic, subject_name, avg_score, trend, knowledge_level
        FROM topic_performance WHERE user_id = ? AND ${ENROLLED_FILTER}
          AND attempts > 0 AND avg_score < ?
        ORDER BY avg_score ASC LIMIT 3`
     )
-    .all(userId, userId, ADAPTIVE_CONFIG.proficientMin) as {
-    topic: string;
-    subject_name: string;
-    avg_score: number;
-    trend: Trend;
-    knowledge_level: KnowledgeLevel;
-  }[];
+    .all<{
+      topic: string;
+      subject_name: string;
+      avg_score: number;
+      trend: Trend;
+      knowledge_level: KnowledgeLevel;
+    }>(userId, userId, ADAPTIVE_CONFIG.proficientMin);
 
   const weakTopics: WeakTopicDto[] = weakRows.map((w) => ({
     topic: w.topic,
@@ -288,16 +293,14 @@ export function getDashboardData(user: AuthUser): DashboardData {
 
   let continueLearning: DashboardData["continueLearning"] = null;
   if (hasActivity) {
-    const cont = db
+    const cont = await db
       .prepare(
         `SELECT r.topic, r.status, s.name, s.slug
          FROM roadmap_items r JOIN subjects s ON s.id = r.subject_id
          WHERE r.user_id = ? AND r.status IN ('in_progress', 'needs_practice')
          ORDER BY r.updated_at DESC LIMIT 1`
       )
-      .get(userId) as
-      | { topic: string; status: RoadmapStatus; name: string; slug: string }
-      | undefined;
+      .get<{ topic: string; status: RoadmapStatus; name: string; slug: string }>(userId);
     if (cont) {
       continueLearning = {
         subject: cont.name,
@@ -309,14 +312,14 @@ export function getDashboardData(user: AuthUser): DashboardData {
     }
   }
 
-  const nextLessons = db
+  const nextLessons = await db
     .prepare(
       `SELECT r.topic, r.status, s.name, s.slug
        FROM roadmap_items r JOIN subjects s ON s.id = r.subject_id
        WHERE r.user_id = ? AND r.status IN ('upcoming', 'in_progress')
        ORDER BY s.position, r.position LIMIT 3`
     )
-    .all(userId) as { topic: string; status: RoadmapStatus; name: string; slug: string }[];
+    .all<{ topic: string; status: RoadmapStatus; name: string; slug: string }>(userId);
 
   return {
     user: { name: user.name, email: user.email },
@@ -329,7 +332,7 @@ export function getDashboardData(user: AuthUser): DashboardData {
       avgQuizScore: round1(quizzes.avg_score),
       totalAssessments: all.n,
       totalQuizzes: quizzes.n,
-      streakDays: streakDays(userId),
+      streakDays: await streakDays(userId),
       overallProgress: roadmap.total
         ? Math.round(((roadmap.completed ?? 0) / roadmap.total) * 100)
         : 0,
@@ -348,7 +351,7 @@ export function getDashboardData(user: AuthUser): DashboardData {
       durationMin: a.duration_min,
       createdAt: a.created_at,
     })),
-    recommendations: activeRecommendations(userId, 4),
+    recommendations: await activeRecommendations(userId, 4),
     weakTopics,
     continueLearning,
     nextLessons: nextLessons.map((l) => ({
@@ -367,40 +370,40 @@ export function getDashboardData(user: AuthUser): DashboardData {
   };
 }
 
-export function getAnalyticsData(user: AuthUser): AnalyticsData {
+export async function getAnalyticsData(user: AuthUser): Promise<AnalyticsData> {
   const userId = user.id;
-  const { all, quizzes } = resultStats(userId);
-  const roadmap = roadmapAggregate(userId);
-  const minutesRow = db
+  const { all, quizzes } = await resultStats(userId);
+  const roadmap = await roadmapAggregate(userId);
+  const minutesRow = (await db
     .prepare(
       "SELECT COALESCE(SUM(duration_min), 0) AS minutes FROM activities WHERE user_id = ? AND kind != 'onboarding'"
     )
-    .get(userId) as { minutes: number };
+    .get<{ minutes: number }>(userId))!;
 
-  const perfRows = db
+  const perfRows = await db
     .prepare(
       `SELECT * FROM topic_performance WHERE user_id = ? AND ${ENROLLED_FILTER}
        ORDER BY subject_name, avg_score DESC`
     )
-    .all(userId, userId) as PerfRow[];
+    .all<PerfRow>(userId, userId);
 
-  const historyRows = db
+  const historyRows = await db
     .prepare(
       `SELECT id, kind, subject_name, topic, difficulty, score, completed_at
        FROM assessments WHERE user_id = ? AND status = 'completed' AND ${ENROLLED_FILTER}
        ORDER BY completed_at DESC LIMIT 12`
     )
-    .all(userId, userId) as {
-    id: string;
-    kind: "assessment" | "quiz";
-    subject_name: string;
-    topic: string;
-    difficulty: string;
-    score: number;
-    completed_at: string;
-  }[];
+    .all<{
+      id: string;
+      kind: "assessment" | "quiz";
+      subject_name: string;
+      topic: string;
+      difficulty: string;
+      score: number;
+      completed_at: string;
+    }>(userId, userId);
 
-  const subjectCards = db
+  const subjectCards = await db
     .prepare(
       `SELECT s.slug, s.name, s.accent,
          COUNT(r.id) AS total,
@@ -408,15 +411,15 @@ export function getAnalyticsData(user: AuthUser): AnalyticsData {
        FROM roadmap_items r JOIN subjects s ON s.id = r.subject_id
        WHERE r.user_id = ? GROUP BY r.subject_id ORDER BY s.position`
     )
-    .all(userId) as {
-    slug: string;
-    name: string;
-    accent: string;
-    total: number;
-    completed: number | null;
-  }[];
+    .all<{
+      slug: string;
+      name: string;
+      accent: string;
+      total: number;
+      completed: number | null;
+    }>(userId);
 
-  const perfBySubject = performanceBySubject(userId);
+  const perfBySubject = await performanceBySubject(userId);
   const subjects = subjectCards.map((s) => {
     const perf = perfBySubject.find((p) => p.subject_name === s.name);
     return {
@@ -454,13 +457,13 @@ export function getAnalyticsData(user: AuthUser): AnalyticsData {
         )
       : null;
 
-  const dailyRows = db
+  const dailyRows = await db
     .prepare(
       `SELECT date(created_at) AS d, SUM(duration_min) AS minutes
        FROM activities WHERE user_id = ? AND created_at >= datetime('now', '-6 days')
        GROUP BY d`
     )
-    .all(userId) as { d: string; minutes: number }[];
+    .all<{ d: string; minutes: number }>(userId);
 
   const weekly: AnalyticsData["weekly"] = [];
   const now = new Date();
@@ -512,7 +515,7 @@ export function getAnalyticsData(user: AuthUser): AnalyticsData {
       difficulty: p.difficulty_level,
       lastStudiedAt: p.last_studied_at,
     })),
-    recommendations: activeRecommendations(userId, 5),
+    recommendations: await activeRecommendations(userId, 5),
     thresholds: {
       strong: ADAPTIVE_CONFIG.strongMin,
       proficient: ADAPTIVE_CONFIG.proficientMin,
@@ -522,16 +525,19 @@ export function getAnalyticsData(user: AuthUser): AnalyticsData {
   };
 }
 
-export function getRoadmapData(userId: string, subjectSlug?: string): RoadmapData {
-  const subjects = subjectsForUser(userId);
+export async function getRoadmapData(
+  userId: string,
+  subjectSlug?: string
+): Promise<RoadmapData> {
+  const subjects = await subjectsForUser(userId);
   if (!subjects.length) throw new Error("No subjects available");
 
   const metas = subjects.map(toSubjectMeta);
   const subject = subjects.find((s) => s.slug === subjectSlug) ?? subjects[0];
 
-  ensureRoadmap(userId, [subject.slug]);
+  await ensureRoadmap(userId, [subject.slug]);
 
-  const rows = db
+  const rows = await db
     .prepare(
       `SELECT r.id, r.topic, r.position, r.status,
          p.avg_score, p.latest_score, p.attempts, p.knowledge_level, p.trend,
@@ -542,19 +548,19 @@ export function getRoadmapData(userId: string, subjectSlug?: string): RoadmapDat
        WHERE r.user_id = ? AND r.subject_id = ?
        ORDER BY r.position ASC`
     )
-    .all(userId, subject.id) as {
-    id: string;
-    topic: string;
-    position: number;
-    status: RoadmapStatus;
-    avg_score: number | null;
-    latest_score: number | null;
-    attempts: number | null;
-    knowledge_level: KnowledgeLevel | null;
-    trend: Trend | null;
-    difficulty_level: string | null;
-    last_studied_at: string | null;
-  }[];
+    .all<{
+      id: string;
+      topic: string;
+      position: number;
+      status: RoadmapStatus;
+      avg_score: number | null;
+      latest_score: number | null;
+      attempts: number | null;
+      knowledge_level: KnowledgeLevel | null;
+      trend: Trend | null;
+      difficulty_level: string | null;
+      last_studied_at: string | null;
+    }>(userId, subject.id);
 
   const completed = rows.filter((r) => r.status === "completed").length;
   const nextTopic = rows.find((r) => r.status !== "completed")?.topic ?? null;

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { ApiError, parseBody, requireApiUser, route } from "@/lib/api";import { db } from "@/lib/db";
+import { ApiError, parseBody, requireApiUser, route } from "@/lib/api";
+import { db } from "@/lib/db";
 import { newId } from "@/lib/types";
 import { conversationQuery } from "@/lib/tutor-queries";
 import { resolveSubjectContext } from "@/lib/subject-registry";
@@ -34,11 +35,11 @@ function toSummary(row: ConversationRow): ConversationSummaryDto {
 
 export const GET = route(async () => {
   const user = await requireApiUser();
-  const rows = db
+  const rows = await db
     .prepare(
       `${conversationQuery()} WHERE c.user_id = ? ORDER BY c.updated_at DESC, c.rowid DESC LIMIT 40`
     )
-    .all(user.id) as ConversationRow[];
+    .all<ConversationRow>(user.id);
   return NextResponse.json({ conversations: rows.map(toSummary) });
 });
 
@@ -53,15 +54,15 @@ export const POST = route(async (req) => {
   const input = await parseBody(req, createSchema);
 
   if (input.subject.trim()) {
-    const enrolled = getEnrolledSubject(user.id, input.subject);
+    const enrolled = await getEnrolledSubject(user.id, input.subject);
     if (!enrolled) {
       throw new ApiError(403, "Add this subject to My Subjects before using the tutor.");
     }
     try {
-      const ctx = resolveSubjectContext(enrolled.name, input.topic);
+      const ctx = await resolveSubjectContext(enrolled.name, input.topic);
       if (ctx.createdSubject || ctx.createdTopic) {
-        ensureRoadmap(user.id, [ctx.subject.slug]);
-        seedSubjectRecommendation(user.id, ctx.subject.slug);
+        await ensureRoadmap(user.id, [ctx.subject.slug]);
+        await seedSubjectRecommendation(user.id, ctx.subject.slug);
       }
     } catch (err) {
       console.warn(
@@ -76,14 +77,15 @@ export const POST = route(async (req) => {
     input.title ||
     (input.topic ? input.topic : input.subject ? `${input.subject} tutor` : "New conversation");
 
-  db.prepare(
+  await db.prepare(
     `INSERT INTO tutor_conversations (id, user_id, subject, topic, title)
      VALUES (?, ?, ?, ?, ?)`
   ).run(id, user.id, input.subject, input.topic, title);
 
-  const row = db
+  const row = await db
     .prepare(`${conversationQuery()} WHERE c.id = ? AND c.user_id = ?`)
-    .get(id, user.id) as ConversationRow;
+    .get<ConversationRow>(id, user.id);
+  if (!row) throw new ApiError(500, "Conversation could not be created.");
 
   return NextResponse.json({ conversation: toSummary(row) }, { status: 201 });
 });

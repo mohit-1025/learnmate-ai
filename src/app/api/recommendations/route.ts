@@ -5,25 +5,25 @@ import { db } from "@/lib/db";
 
 export const GET = route(async () => {
   const user = await requireApiUser();
-  const rows = db
+  const rows = await db
     .prepare(
       `SELECT r.*, s.slug AS subject_slug, s.accent
        FROM recommendations r LEFT JOIN subjects s ON s.id = r.subject_id
        WHERE r.user_id = ? AND r.status = 'active'
        ORDER BY r.priority ASC, r.created_at DESC`
     )
-    .all(user.id) as {
-    id: string;
-    kind: string;
-    title: string;
-    description: string;
-    link: string | null;
-    topic: string | null;
-    subject_id: string | null;
-    subject_slug: string | null;
-    accent: string | null;
-    priority: number;
-  }[];
+    .all<{
+      id: string;
+      kind: string;
+      title: string;
+      description: string;
+      link: string | null;
+      topic: string | null;
+      subject_id: string | null;
+      subject_slug: string | null;
+      accent: string | null;
+      priority: number;
+    }>(user.id);
 
   return NextResponse.json({
     recommendations: rows.map((r) => ({
@@ -50,7 +50,7 @@ export const PATCH = route(async (req) => {
   const user = await requireApiUser();
   const input = await parseBody(req, patchSchema);
   const status = input.action === "done" ? "done" : "dismissed";
-  const result = db
+  const result = await db
     .prepare("UPDATE recommendations SET status = ? WHERE id = ? AND user_id = ?")
     .run(status, input.id, user.id);
   return NextResponse.json({ ok: true, updated: result.changes });

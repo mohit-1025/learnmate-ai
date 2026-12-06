@@ -34,13 +34,15 @@ function norm(value: string) {
   return value.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 160);
 }
 
-function readCache(cacheKey: string): { content: unknown; sources: string[] } | null {
-  const row = db
+async function readCache(
+  cacheKey: string
+): Promise<{ content: unknown; sources: string[] } | null> {
+  const row = await db
     .prepare(
       `SELECT content, sources, (julianday('now') - julianday(created_at)) AS age_days
        FROM web_research WHERE cache_key = ?`
     )
-    .get(cacheKey) as CachedRow | undefined;
+    .get<CachedRow>(cacheKey);
   if (!row || row.age_days > ttlDays()) return null;
   try {
     return {
@@ -52,7 +54,7 @@ function readCache(cacheKey: string): { content: unknown; sources: string[] } | 
   }
 }
 
-function writeCache(
+async function writeCache(
   cacheKey: string,
   subject: string,
   topic: string,
@@ -60,10 +62,12 @@ function writeCache(
   content: unknown,
   sources: string[]
 ) {
-  db.prepare(
-    `INSERT OR REPLACE INTO web_research (cache_key, subject, topic, kind, content, sources, created_at)
+  await db
+    .prepare(
+      `INSERT OR REPLACE INTO web_research (cache_key, subject, topic, kind, content, sources, created_at)
      VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`
-  ).run(cacheKey, subject, topic, kind, JSON.stringify(content), JSON.stringify(sources));
+    )
+    .run(cacheKey, subject, topic, kind, JSON.stringify(content), JSON.stringify(sources));
 }
 
 function parseJson(text: string | null): unknown {
@@ -122,7 +126,7 @@ export async function getTopicBrief(input: {
   const subject = safeInstruction(input.subject);
   const topic = safeInstruction(input.topic);
   const cacheKey = `brief|${norm(subject)}|${norm(topic)}|${input.difficulty}`;
-  const cached = readCache(cacheKey);
+  const cached = await readCache(cacheKey);
   if (cached) {
     const brief = toBrief(cached.content);
     if (brief) return { ...brief, sources: cached.sources };
@@ -154,7 +158,7 @@ Return JSON with:
 
     const brief = toBrief(parseJson(jsonText));
     if (!brief) return null;
-    writeCache(cacheKey, subject, topic, "brief", brief, sources);
+    await writeCache(cacheKey, subject, topic, "brief", brief, sources);
     return { ...brief, sources };
   } catch (err) {
     console.warn(
@@ -219,7 +223,7 @@ export async function getWebQuestions(input: {
     input.format,
     norm(allowed.join(";")),
   ].join("|");
-  const cached = readCache(cacheKey);
+  const cached = await readCache(cacheKey);
   if (cached) {
     const questions = toQuestions(cached.content);
     if (questions?.length) return questions;
@@ -266,7 +270,7 @@ Return JSON: {"questions": [...]}`,
 
     const questions = toQuestions(parseJson(jsonText));
     if (!questions?.length) return null;
-    writeCache(cacheKey, subject, topic, "questions", questions, sources);
+    await writeCache(cacheKey, subject, topic, "questions", questions, sources);
     return questions;
   } catch (err) {
     console.warn(
@@ -365,7 +369,7 @@ export async function getWebSubjectTopics(
   if (!isWebResearchConfigured()) return null;
   const subject = safeInstruction(subjectInput);
   const cacheKey = `topics|${norm(subject)}`;
-  const cached = readCache(cacheKey);
+  const cached = await readCache(cacheKey);
   if (cached) {
     const topics = toTopics(cached.content);
     if (topics?.length) return topics;
@@ -387,7 +391,7 @@ Return JSON: {"topics":[{"name":"","description":""}]}`,
 
     const topics = toTopics(parseJson(jsonText));
     if (!topics?.length) return null;
-    writeCache(cacheKey, subject, "curriculum", "topics", topics, sources);
+    await writeCache(cacheKey, subject, "curriculum", "topics", topics, sources);
     return topics;
   } catch (err) {
     console.warn(

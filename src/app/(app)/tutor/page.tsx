@@ -29,7 +29,7 @@ export default async function TutorPage({
   if (!user) redirect("/login");
 
   const sp = await searchParams;
-  const subjects = enrolledSubjectsWithTopics(user.id);
+  const subjects = await enrolledSubjectsWithTopics(user.id);
   if (!subjects.length) {
     return (
       <div className="animate-fade-up">
@@ -47,11 +47,11 @@ export default async function TutorPage({
   }
   const enrolledNames = new Set(subjects.map((s) => s.name));
 
-  const rows = db
+  const rows = await db
     .prepare(
       `${conversationQuery()} WHERE c.user_id = ? ORDER BY c.updated_at DESC, c.rowid DESC LIMIT 40`
     )
-    .all(user.id) as ConversationRow[];
+    .all<ConversationRow>(user.id);
 
   const conversations: ConversationSummaryDto[] = rows
     .filter((row) => !row.subject || enrolledNames.has(row.subject))

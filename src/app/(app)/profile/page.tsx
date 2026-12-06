@@ -9,7 +9,7 @@ export default async function ProfilePage() {
   const profile = user.profile;
   if (!profile) redirect("/onboarding");
 
-  const dashboard = getDashboardData(user);
+  const dashboard = await getDashboardData(user);
 
   return (
     <ProfileForm
