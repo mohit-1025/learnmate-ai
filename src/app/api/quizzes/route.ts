@@ -20,5 +20,5 @@ export const POST = route(async (req) => {
 
 export const GET = route(async () => {
   const user = await requireApiUser();
-  return NextResponse.json({ assessments: listAssessments(user.id, "quiz") });
+  return NextResponse.json({ assessments: await listAssessments(user.id, "quiz") });
 });

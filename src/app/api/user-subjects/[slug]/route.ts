@@ -8,13 +8,13 @@ export const DELETE = route(
     const user = await requireApiUser();
     const { slug } = await ctx.params;
 
-    const subject = getSubject(decodeURIComponent(slug));
+    const subject = await getSubject(decodeURIComponent(slug));
     if (!subject) throw new ApiError(404, "Subject not found.");
-    if (!isEnrolledSubject(user.id, subject.id)) {
+    if (!(await isEnrolledSubject(user.id, subject.id))) {
       throw new ApiError(404, "This subject is not in My Subjects.");
     }
 
-    removeUserSubject(user.id, subject.id);
+    await removeUserSubject(user.id, subject.id);
     return NextResponse.json({ ok: true, slug: subject.slug });
   }
 );

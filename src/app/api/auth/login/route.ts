@@ -16,13 +16,13 @@ const schema = z.object({
 
 export const POST = route(async (req) => {
   const { email, password } = await parseBody(req, schema);
-  const user = findUserByEmail(email);
+  const user = await findUserByEmail(email);
   if (!user || !verifyPassword(password, user.password_hash)) {
     throw new ApiError(401, "Email or password is incorrect.");
   }
-  const { token, expires } = createSession(user.id);
+  const { token, expires } = await createSession(user.id);
   await setSessionCookie(token, expires);
-  const profile = getProfile(user.id);
+  const profile = await getProfile(user.id);
   return NextResponse.json({
     user: {
       id: user.id,

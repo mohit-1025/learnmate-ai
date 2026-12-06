@@ -14,20 +14,20 @@ export const POST = route(async (req) => {
   const user = await requireApiUser();
   const { currentPassword, newPassword } = await parseBody(req, schema);
 
-  const row = db
+  const row = await db
     .prepare("SELECT password_hash FROM users WHERE id = ?")
-    .get(user.id) as { password_hash: string } | undefined;
+    .get<{ password_hash: string }>(user.id);
   if (!row || !verifyPassword(currentPassword, row.password_hash)) {
     throw new ApiError(400, "Your current password is incorrect.");
   }
 
-  db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(
+  await db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(
     hashPassword(newPassword),
     user.id
   );
 
   const currentToken = (await cookies()).get(SESSION_COOKIE)?.value ?? "";
-  db.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ?").run(
+  await db.prepare("DELETE FROM sessions WHERE user_id = ? AND token != ?").run(
     user.id,
     currentToken
   );

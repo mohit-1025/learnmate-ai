@@ -1,4 +1,4 @@
-import { db } from "./db";
+import { db, type Tx } from "./db";
 import { newId } from "./types";
 import type { Difficulty, KnowledgeLevel, Trend } from "./types";
 
@@ -125,18 +125,20 @@ export type PerformanceUpdate = {
   guidance: Guidance;
 };
 
-function syncRoadmapStatus(
+async function syncRoadmapStatus(
+  tx: Tx,
   userId: string,
   subjectId: string,
   topic: string,
   average: number,
   attempts: number
 ) {
-  const item = db
-    .prepare(
-      "SELECT id, status FROM roadmap_items WHERE user_id = ? AND subject_id = ? AND topic = ?"
-    )
-    .get(userId, subjectId, topic) as { id: string; status: string } | undefined;
+  const item = await tx.get<{ id: string; status: string }>(
+    "SELECT id, status FROM roadmap_items WHERE user_id = ? AND subject_id = ? AND topic = ?",
+    userId,
+    subjectId,
+    topic
+  );
   if (!item) return;
 
   let status: string;
@@ -146,25 +148,30 @@ function syncRoadmapStatus(
   else status = item.status;
 
   if (status !== item.status) {
-    db.prepare(
-      "UPDATE roadmap_items SET status = ?, updated_at = ? WHERE id = ?"
-    ).run(status, new Date().toISOString(), item.id);
+    await tx.run(
+      "UPDATE roadmap_items SET status = ?, updated_at = ? WHERE id = ?",
+      status,
+      new Date().toISOString(),
+      item.id
+    );
   }
 }
 
-function upsertTopicRecommendation(input: {
-  userId: string;
-  subjectId: string;
-  subjectName: string;
-  topic: string;
-  guidance: Guidance;
-  average: number;
-}) {
+async function upsertTopicRecommendation(
+  tx: Tx,
+  input: {
+    userId: string;
+    subjectId: string;
+    subjectName: string;
+    topic: string;
+    guidance: Guidance;
+    average: number;
+  }
+) {
   const { userId, subjectId, subjectName, topic, guidance } = input;
   const subjectSlug = subjectId
-    ? ((db.prepare("SELECT slug FROM subjects WHERE id = ?").get(subjectId) as
-        | { slug: string }
-        | undefined)?.slug ?? subjectName)
+    ? ((await tx.get<{ slug: string }>("SELECT slug FROM subjects WHERE id = ?", subjectId))
+        ?.slug ?? subjectName)
     : subjectName;
   const map = {
     advance: {
@@ -197,13 +204,14 @@ function upsertTopicRecommendation(input: {
     },
   }[guidance.kind];
 
-  db.prepare(
-    "UPDATE recommendations SET status = 'done' WHERE user_id = ? AND topic = ? AND status = 'active'"
-  ).run(userId, topic);
-  db.prepare(
+  await tx.run(
+    "UPDATE recommendations SET status = 'done' WHERE user_id = ? AND topic = ? AND status = 'active'",
+    userId,
+    topic
+  );
+  await tx.run(
     `INSERT INTO recommendations (id, user_id, subject_id, topic, kind, title, description, link, priority)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     newId(),
     userId,
     subjectId,
@@ -216,23 +224,29 @@ function upsertTopicRecommendation(input: {
   );
 }
 
-export function recordAssessmentPerformance(input: {
+export type PerformanceInput = {
   userId: string;
   subjectId: string | null;
   subjectName: string;
   scores: TopicScore[];
-}): PerformanceUpdate[] {
+};
+
+export async function applyAssessmentPerformance(
+  tx: Tx,
+  input: PerformanceInput
+): Promise<PerformanceUpdate[]> {
   const { userId, subjectId, subjectName, scores } = input;
   const now = new Date().toISOString();
   const updates: PerformanceUpdate[] = [];
 
-  const tx = db.transaction(() => {
+  {
     for (const { topic, score, correct, total } of scores) {
-      const existing = db
-        .prepare(
-          "SELECT * FROM topic_performance WHERE user_id = ? AND subject_name = ? AND topic = ?"
-        )
-        .get(userId, subjectName, topic) as PerformanceRow | undefined;
+      const existing = await tx.get<PerformanceRow>(
+        "SELECT * FROM topic_performance WHERE user_id = ? AND subject_name = ? AND topic = ?",
+        userId,
+        subjectName,
+        topic
+      );
 
       const attempts = (existing?.attempts ?? 0) + 1;
       const average = existing
@@ -252,11 +266,10 @@ export function recordAssessmentPerformance(input: {
       const guidance = guidanceForScore(average, existing?.difficulty_level);
 
       if (existing) {
-        db.prepare(
+        await tx.run(
           `UPDATE topic_performance SET attempts = ?, avg_score = ?, latest_score = ?, best_score = ?,
              knowledge_level = ?, difficulty_level = ?, trend = ?, last_studied_at = ?, subject_id = ?
-           WHERE id = ?`
-        ).run(
+           WHERE id = ?`,
           attempts,
           average,
           score,
@@ -269,11 +282,10 @@ export function recordAssessmentPerformance(input: {
           existing.id
         );
       } else {
-        db.prepare(
+        await tx.run(
           `INSERT INTO topic_performance (id, user_id, subject_id, subject_name, topic, attempts,
              avg_score, latest_score, best_score, knowledge_level, difficulty_level, trend, last_studied_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).run(
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           newId(),
           userId,
           subjectId,
@@ -290,8 +302,8 @@ export function recordAssessmentPerformance(input: {
         );
       }
 
-      if (subjectId) syncRoadmapStatus(userId, subjectId, topic, average, attempts);
-      upsertTopicRecommendation({
+      if (subjectId) await syncRoadmapStatus(tx, userId, subjectId, topic, average, attempts);
+      await upsertTopicRecommendation(tx, {
         userId,
         subjectId: subjectId ?? subjectName,
         subjectName,
@@ -314,68 +326,82 @@ export function recordAssessmentPerformance(input: {
       void correct;
       void total;
     }
-  });
-  tx();
+  }
   return updates;
 }
 
-export function ensureRoadmap(userId: string, subjectSlugs: string[]) {
-  const insert = db.prepare(
-    `INSERT OR IGNORE INTO roadmap_items (id, user_id, subject_id, topic_id, topic, position, status)
-     VALUES (?, ?, ?, ?, ?, ?, 'upcoming')`
-  );
-  const tx = db.transaction(() => {
+export async function recordAssessmentPerformance(
+  input: PerformanceInput
+): Promise<PerformanceUpdate[]> {
+  return db.transaction((tx) => applyAssessmentPerformance(tx, input));
+}
+
+export async function ensureRoadmap(userId: string, subjectSlugs: string[]) {
+  await db.transaction(async (tx) => {
     for (const slug of subjectSlugs) {
-      const subject = db
-        .prepare("SELECT id FROM subjects WHERE slug = ? OR id = ?")
-        .get(slug, slug) as { id: string } | undefined;
+      const subject = await tx.get<{ id: string }>(
+        "SELECT id FROM subjects WHERE slug = ? OR id = ?",
+        slug,
+        slug
+      );
       if (!subject) continue;
-      const topics = db
-        .prepare("SELECT id, name, position FROM topics WHERE subject_id = ? ORDER BY position")
-        .all(subject.id) as { id: string; name: string; position: number }[];
+      const topics = await tx.all<{ id: string; name: string; position: number }>(
+        "SELECT id, name, position FROM topics WHERE subject_id = ? ORDER BY position",
+        subject.id
+      );
       for (const topic of topics) {
-        insert.run(newId(), userId, subject.id, topic.id, topic.name, topic.position);
+        await tx.run(
+          `INSERT OR IGNORE INTO roadmap_items (id, user_id, subject_id, topic_id, topic, position, status)
+           VALUES (?, ?, ?, ?, ?, ?, 'upcoming')`,
+          newId(),
+          userId,
+          subject.id,
+          topic.id,
+          topic.name,
+          topic.position
+        );
       }
     }
   });
-  tx();
 }
 
-export function seedSubjectRecommendation(userId: string, subjectSlug: string) {
-  const subject = db
+export async function seedSubjectRecommendation(userId: string, subjectSlug: string) {
+  const subject = await db
     .prepare("SELECT id, name FROM subjects WHERE slug = ? OR id = ?")
-    .get(subjectSlug, subjectSlug) as { id: string; name: string } | undefined;
+    .get<{ id: string; name: string }>(subjectSlug, subjectSlug);
   if (!subject) return;
-  const first = db
+  const first = await db
     .prepare(
       "SELECT topic, topic_id FROM roadmap_items WHERE user_id = ? AND subject_id = ? ORDER BY position LIMIT 1"
     )
-    .get(userId, subject.id) as { topic: string; topic_id: string } | undefined;
+    .get<{ topic: string; topic_id: string }>(userId, subject.id);
   if (!first) return;
-  const exists = db
+  const exists = await db
     .prepare(
       "SELECT 1 FROM recommendations WHERE user_id = ? AND topic = ? AND status = 'active'"
     )
     .get(userId, first.topic);
   if (exists) return;
-  db.prepare(
-    `INSERT INTO recommendations (id, user_id, subject_id, topic, kind, title, description, link, priority)
+  await db
+    .prepare(
+      `INSERT INTO recommendations (id, user_id, subject_id, topic, kind, title, description, link, priority)
      VALUES (?, ?, ?, ?, 'next', ?, ?, ?, 2)`
-  ).run(
-    newId(),
-    userId,
-    subject.id,
-    first.topic,
-    `Start ${first.topic}`,
-    `Begin the ${subject.name} roadmap with ${first.topic}, then take a short assessment to calibrate your level.`,
-    `/tutor?subject=${encodeURIComponent(subject.name)}&topic=${encodeURIComponent(first.topic)}`
-  );
+    )
+    .run(
+      newId(),
+      userId,
+      subject.id,
+      first.topic,
+      `Start ${first.topic}`,
+      `Begin the ${subject.name} roadmap with ${first.topic}, then take a short assessment to calibrate your level.`,
+      `/tutor?subject=${encodeURIComponent(subject.name)}&topic=${encodeURIComponent(first.topic)}`
+    );
 }
 
-export function getTopicPerformance(userId: string): PerformanceRow[] {
+export async function getTopicPerformance(userId: string): Promise<PerformanceRow[]> {
   return db
     .prepare(
       "SELECT * FROM topic_performance WHERE user_id = ? ORDER BY avg_score ASC"
     )
-    .all(userId) as PerformanceRow[];
+    .all<PerformanceRow>(userId);
 }

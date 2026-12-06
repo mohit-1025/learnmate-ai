@@ -11,11 +11,11 @@ const schema = z.object({
 
 export const POST = route(async (req) => {
   const { name, email, password } = await parseBody(req, schema);
-  if (findUserByEmail(email)) {
+  if (await findUserByEmail(email)) {
     throw new ApiError(409, "An account with this email already exists. Try signing in.");
   }
-  const user = createUser(name, email, password);
-  const { token, expires } = createSession(user.id);
+  const user = await createUser(name, email, password);
+  const { token, expires } = await createSession(user.id);
   await setSessionCookie(token, expires);
   return NextResponse.json(
     {

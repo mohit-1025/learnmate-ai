@@ -22,7 +22,7 @@ export default async function AssessmentsPage({
   if (!user) redirect("/login");
   const sp = await searchParams;
 
-  const subjects = enrolledSubjectsWithTopics(user.id);
+  const subjects = await enrolledSubjectsWithTopics(user.id);
   if (!subjects.length) {
     return (
       <div className="animate-fade-up">
@@ -37,7 +37,7 @@ export default async function AssessmentsPage({
   }
 
   const enrolledNames = new Set(subjects.map((s) => s.name));
-  const history = listAssessments(user.id, "assessment").filter((a) =>
+  const history = (await listAssessments(user.id, "assessment")).filter((a) =>
     enrolledNames.has(a.subject)
   );
 

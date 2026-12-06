@@ -19,7 +19,7 @@ export default async function RoadmapPage({
   if (!user) redirect("/login");
   const sp = await searchParams;
 
-  const summaries = listUserSubjectSummaries(user.id);
+  const summaries = await listUserSubjectSummaries(user.id);
   if (!summaries.length) {
     return (
       <div className="animate-fade-up">
@@ -37,8 +37,8 @@ export default async function RoadmapPage({
     ? summaries.find((s) => s.subject.slug === sp.subject)
     : undefined;
 
-  const data = selected ? getRoadmapData(user.id, selected.subject.slug) : null;
-  const full = data ? getSubject(data.subject.slug) : null;
+  const data = selected ? await getRoadmapData(user.id, selected.subject.slug) : null;
+  const full = data ? await getSubject(data.subject.slug) : null;
   const descriptions: Record<string, string> = {};
   for (const topic of full?.topics ?? []) descriptions[topic.name] = topic.description;
 

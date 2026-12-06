@@ -114,9 +114,11 @@ export async function prepareSubjectTopics(
   subjectId: string,
   subjectName: string
 ): Promise<TopicPreparation> {
-  const existing = db
-    .prepare("SELECT COUNT(*) AS n FROM topics WHERE subject_id = ?")
-    .get(subjectId) as { n: number };
+  const existing = (
+    await db
+      .prepare("SELECT COUNT(*) AS n FROM topics WHERE subject_id = ?")
+      .get<{ n: number }>(subjectId)
+  )!;
   if (existing.n > 0) return { source: "existing", count: existing.n };
 
   let seeds: TopicSeed[] = [];
@@ -144,12 +146,9 @@ export async function prepareSubjectTopics(
 
   if (!seeds.length) seeds = fallbackTopics(subjectName);
 
-  const insert = db.transaction(() => {
-    for (const topic of seeds) {
-      addTopicToSubject(subjectId, topic.name, topic.description);
-    }
-  });
-  insert();
+  for (const topic of seeds) {
+    await addTopicToSubject(subjectId, topic.name, topic.description);
+  }
 
   return { source, count: seeds.length };
 }

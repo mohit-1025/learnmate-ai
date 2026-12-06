@@ -4,25 +4,25 @@ import { route } from "@/lib/api";
 import type { SubjectWithTopics } from "@/lib/dto";
 
 export const GET = route(async () => {
-  const subjects = db
+  const subjects = await db
     .prepare("SELECT * FROM subjects ORDER BY position ASC")
-    .all() as {
-    id: string;
-    slug: string;
-    name: string;
-    description: string;
-    icon: string;
-    accent: string;
-  }[];
-  const topics = db
+    .all<{
+      id: string;
+      slug: string;
+      name: string;
+      description: string;
+      icon: string;
+      accent: string;
+    }>();
+  const topics = await db
     .prepare("SELECT subject_id, slug, name, description, position FROM topics ORDER BY position ASC")
-    .all() as {
-    subject_id: string;
-    slug: string;
-    name: string;
-    description: string;
-    position: number;
-  }[];
+    .all<{
+      subject_id: string;
+      slug: string;
+      name: string;
+      description: string;
+      position: number;
+    }>();
 
   const payload: SubjectWithTopics[] = subjects.map((s) => ({
     slug: s.slug,

@@ -24,5 +24,5 @@ export const GET = route(async (req: NextRequest) => {
   const kindParam = req.nextUrl.searchParams.get("kind");
   const kind: AssessmentKind | undefined =
     kindParam === "quiz" ? "quiz" : kindParam === "assessment" ? "assessment" : undefined;
-  return NextResponse.json({ assessments: listAssessments(user.id, kind) });
+  return NextResponse.json({ assessments: await listAssessments(user.id, kind) });
 });

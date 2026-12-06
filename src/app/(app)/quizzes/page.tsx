@@ -24,7 +24,7 @@ export default async function QuizzesPage({
   if (!user) redirect("/login");
   const sp = await searchParams;
 
-  const subjects = enrolledSubjectsWithTopics(user.id);
+  const subjects = await enrolledSubjectsWithTopics(user.id);
   if (!subjects.length) {
     return (
       <div className="animate-fade-up">
@@ -39,17 +39,17 @@ export default async function QuizzesPage({
   }
 
   const enrolledNames = new Set(subjects.map((s) => s.name));
-  const history = listAssessments(user.id, "quiz").filter((a) =>
+  const history = (await listAssessments(user.id, "quiz")).filter((a) =>
     enrolledNames.has(a.subject)
   );
 
-  const avgQuiz = db
+  const avgQuiz = (await db
     .prepare(
       `SELECT AVG(score) AS avg FROM assessments
        WHERE user_id = ? AND status = 'completed' AND kind = 'quiz'
          AND subject_id IN (SELECT subject_id FROM user_subjects WHERE user_id = ?)`
     )
-    .get(user.id, user.id) as { avg: number | null };
+    .get<{ avg: number | null }>(user.id, user.id))!;
 
   let recommendedDifficulty: Difficulty = "intermediate";
   if (avgQuiz.avg !== null && avgQuiz.avg !== undefined) {
@@ -65,16 +65,18 @@ export default async function QuizzesPage({
     recommendedDifficulty = "beginner";
   }
 
-  const weakest = db
+  const weakest = await db
     .prepare(
       `SELECT topic, subject_name FROM topic_performance
        WHERE user_id = ? AND attempts > 0 AND avg_score < ?
          AND subject_id IN (SELECT subject_id FROM user_subjects WHERE user_id = ?)
        ORDER BY avg_score ASC LIMIT 1`
     )
-    .get(user.id, ADAPTIVE_CONFIG.proficientMin, user.id) as
-    | { topic: string; subject_name: string }
-    | undefined;
+    .get<{ topic: string; subject_name: string }>(
+      user.id,
+      ADAPTIVE_CONFIG.proficientMin,
+      user.id
+    );
 
   const inputSubject = (sp.subject ?? weakest?.subject_name ?? "").trim();
   const matched =

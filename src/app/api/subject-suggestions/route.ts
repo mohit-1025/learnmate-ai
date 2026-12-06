@@ -51,12 +51,14 @@ export const GET = route(async (req: NextRequest) => {
   const query = (req.nextUrl.searchParams.get("q") ?? "").trim().slice(0, 80);
   if (query.length < 2) return NextResponse.json({ suggestions: [] });
 
-  const enrolled = new Set(enrolledSubjectRows(user.id).map((s) => s.name.toLowerCase()));
+  const enrolled = new Set(
+    (await enrolledSubjectRows(user.id)).map((s) => s.name.toLowerCase())
+  );
   const lower = query.toLowerCase();
 
-  const databaseMatches = db
+  const databaseMatches = await db
     .prepare("SELECT name FROM subjects WHERE lower(name) LIKE ? ORDER BY name LIMIT 12")
-    .all(`%${lower}%`) as { name: string }[];
+    .all<{ name: string }>(`%${lower}%`);
 
   const names: string[] = [];
   const seen = new Set<string>();

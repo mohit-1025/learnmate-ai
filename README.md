@@ -5,7 +5,7 @@
 ![Next.js 15](https://img.shields.io/badge/Next.js-15-000000?logo=nextdotjs&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-better--sqlite3-003b57?logo=sqlite&logoColor=white)
+![SQLite via libSQL](https://img.shields.io/badge/SQLite-libSQL%20%2F%20Turso-003b57?logo=sqlite&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-22c55e)
 
 An adaptive, AI-powered personal tutor built for **Hackathon Track C — LLM Applications, Problem C3: "A Tutor for Every Learner."**
@@ -116,7 +116,7 @@ The fallback is seamless — no banners, no dead ends — and stored records kee
 | --- | --- |
 | Framework | Next.js 15 (App Router, React 19, TypeScript strict) |
 | Styling | Tailwind CSS 3.4, custom design system, hand-built SVG/CSS charts, class-based light/dark themes |
-| Database | SQLite via `better-sqlite3` (WAL, foreign keys, persistent file) |
+| Database | SQLite through [`@libsql/client`](https://github.com/tursodatabase/libsql-client-ts) — local `file:` for development, [Turso](https://turso.tech) for serverless hosting |
 | Auth | Cookie sessions (`httpOnly`), bcrypt password hashing, per-user authorization |
 | Validation | Zod for request bodies and AI outputs |
 | AI | Any OpenAI-compatible chat-completions endpoint (OpenAI, Groq, Together, OpenRouter, local) |
@@ -150,7 +150,27 @@ npm run build
 npm start
 ```
 
-The SQLite database is created automatically at `./data/learnmate.db` and the curriculum is seeded on first run. To reset all local data, stop the server and delete the `data/` folder (it is git-ignored).
+The database is created automatically and the curriculum is seeded on first run. With no `TURSO_DATABASE_URL` set, it uses a local libSQL `file:` database at `./data/learnmate.db`. To reset all local data, stop the server and delete the `data/` folder (it is git-ignored).
+
+### Deploying to Vercel (Turso)
+
+Vercel's filesystem is read-only and ephemeral, so a local database file cannot persist there. The app talks to libSQL, so point it at a [Turso](https://turso.tech) database:
+
+```bash
+# 1. Install the Turso CLI and sign in (https://docs.turso.tech/cli)
+turso auth signup
+
+# 2. Create a database
+turso db create learnmate
+
+# 3. Copy the connection URL and create a token
+turso db show learnmate --url        # → TURSO_DATABASE_URL
+turso db tokens create learnmate     # → TURSO_AUTH_TOKEN
+
+# 4. Add both as Vercel environment variables, then redeploy
+```
+
+Set `TURSO_DATABASE_URL` (e.g. `libsql://learnmate-<org>.turso.io`) and `TURSO_AUTH_TOKEN` in the Vercel project settings for Production, Preview and Development. The schema and curriculum seed themselves on the first request. Tokens never leave the server — they are only read by `src/lib/db.ts`.
 
 ### Scripts
 
@@ -174,7 +194,9 @@ Copy `.env.example` to `.env.local`. Only server-side code reads these values.
 | `AI_MODEL` | No | `gpt-4o-mini` | Model name understood by the provider. |
 | `AI_TIMEOUT_MS` | No | `30000` | Request timeout for AI calls. |
 | `AI_MAX_RETRIES` | No | `1` | Retries for transient provider failures. |
-| `DATABASE_PATH` | No | `./data/learnmate.db` | SQLite file path (relative to the project root or absolute). |
+| `TURSO_DATABASE_URL` | No | — | libSQL/Turso connection URL used in production. When empty, the app falls back to a local file database. |
+| `TURSO_AUTH_TOKEN` | No | — | Turso auth token (server-side only; required when `TURSO_DATABASE_URL` points at Turso). |
+| `DATABASE_PATH` | No | `./data/learnmate.db` | Path of the local libSQL `file:` database used when `TURSO_DATABASE_URL` is unset (relative to the project root or absolute). |
 | `APP_URL` | No | `http://localhost:3000` | Public base URL used for metadata. |
 | `OLOSTEP_API_KEY` | No | — | Server-side [Olostep](https://olostep.com) key enabling web-grounded lessons and questions for any subject. Without it, unknown topics use the offline engine. |
 | `OLOSTEP_TIMEOUT_MS` | No | `90000` | Timeout for Olostep Answers requests (web research typically takes ~20s). |
@@ -242,7 +264,7 @@ The complete loop was exercised against the running app with real accounts and S
 
 ## 📌 Notes & limitations
 
-- This is a hackathon build: SQLite + cookie sessions are appropriate for a self-hosted demo, not a multi-tenant production deployment.
+- This is a hackathon build: cookie sessions plus a single libSQL/Turso database are appropriate for self-hosted or small-team use, not a multi-tenant production deployment.
 - Live LLM quality depends on the configured provider/model; without a key the deterministic offline engine is used silently.
 - Web research quality depends on Olostep; results are cached for two weeks and invalid fields (`NOT_FOUND`) are filtered out. Each uncached research call takes ~20s and consumes Olostep credits, so the first request for a brand-new topic is noticeably slower.
 - Even with web research, grading of objective questions stays deterministic on the server; AI/Olostep content is used for teaching and question generation only.

@@ -16,7 +16,7 @@ export default async function SubjectsPage({
 
   return (
     <MySubjectsView
-      subjects={getMySubjectsData(user.id)}
+      subjects={await getMySubjectsData(user.id)}
       selectedSlug={sp.subject ?? null}
       aiConfigured={isAiConfigured()}
       webConfigured={isWebResearchConfigured()}

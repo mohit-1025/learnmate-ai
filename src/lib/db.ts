@@ -1,32 +1,51 @@
-import Database from "better-sqlite3";
+import { createClient, type Client, type ResultSet } from "@libsql/client";
 import fs from "fs";
 import path from "path";
 import { CURRICULUM } from "./curriculum";
 
-const g = globalThis as unknown as { __learnmateDb?: Database.Database };
+export type SqlValue = string | number | bigint | boolean | null | Uint8Array;
 
-function resolveDbPath(): string {
+type Instance = { client: Client; ready: Promise<void> };
+
+const g = globalThis as unknown as { __learnmateDb?: Instance };
+
+function makeClient(): Client {
+  const tursoUrl = process.env.TURSO_DATABASE_URL;
+  if (tursoUrl) {
+    return createClient({
+      url: tursoUrl,
+      authToken: process.env.TURSO_AUTH_TOKEN,
+    });
+  }
   const configured = process.env.DATABASE_PATH || "./data/learnmate.db";
-  return path.isAbsolute(configured)
+  const abs = path.isAbsolute(configured)
     ? configured
     : path.join(process.cwd(), configured);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  return createClient({ url: `file:${abs.replace(/\\/g, "/")}` });
 }
 
-function openDb(): Database.Database {
-  const dbPath = resolveDbPath();
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  const db = new Database(dbPath);
-  db.pragma("journal_mode = WAL");
-  db.pragma("foreign_keys = ON");
-  db.pragma("busy_timeout = 5000");
-  initSchema(db);
-  seedCurriculum(db);
-  migrateUserSubjects(db);
-  return db;
+function getInstance(): Instance {
+  if (!g.__learnmateDb) {
+    const client = makeClient();
+    g.__learnmateDb = { client, ready: init(client) };
+  }
+  return g.__learnmateDb;
 }
 
-function initSchema(db: Database.Database) {
-  db.exec(`
+async function init(client: Client): Promise<void> {
+  try {
+    await client.execute("PRAGMA foreign_keys = ON");
+  } catch {
+    // Remote libSQL servers may not expose connection pragmas; FKs are still
+    // enforced by the engine in that case.
+  }
+  await client.executeMultiple(SCHEMA_SQL);
+  await seedCurriculum(client);
+  await migrateUserSubjects(client);
+}
+
+const SCHEMA_SQL = `
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       email TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -219,29 +238,28 @@ function initSchema(db: Database.Database) {
       PRIMARY KEY (user_id, subject_id)
     );
     CREATE INDEX IF NOT EXISTS idx_user_subjects_user ON user_subjects(user_id);
-  `);
-}
+`;
 
 /**
  * One-time bridge from the old onboarding "subjects of interest" to explicit
  * enrollment. Existing learners keep their subjects and roadmaps; new learners
  * start empty and add subjects from the My Subjects tab.
  */
-function migrateUserSubjects(db: Database.Database) {
-  const profiles = db
-    .prepare("SELECT user_id, subjects FROM profiles")
-    .all() as { user_id: string; subjects: string }[];
-  const enroll = db.prepare(
-    "INSERT OR IGNORE INTO user_subjects (user_id, subject_id) SELECT ?, id FROM subjects WHERE slug = ?"
-  );
-  const seedRoadmap = db.prepare(
-    `INSERT OR IGNORE INTO roadmap_items (id, user_id, subject_id, topic_id, topic, position, status)
+async function migrateUserSubjects(client: Client) {
+  const profiles = (
+    await client.execute("SELECT user_id, subjects FROM profiles")
+  ).rows as unknown as { user_id: string; subjects: string }[];
+  if (!profiles.length) return;
+
+  const enrollSql =
+    "INSERT OR IGNORE INTO user_subjects (user_id, subject_id) SELECT ?, id FROM subjects WHERE slug = ?";
+  const seedRoadmapSql = `INSERT OR IGNORE INTO roadmap_items (id, user_id, subject_id, topic_id, topic, position, status)
      SELECT 'rm-' || lower(hex(randomblob(16))), ?, s.id, t.id, t.name, t.position, 'upcoming'
      FROM subjects s JOIN topics t ON t.subject_id = s.id
-     WHERE s.slug = ?`
-  );
+     WHERE s.slug = ?`;
 
-  const tx = db.transaction(() => {
+  const tx = await client.transaction("write");
+  try {
     for (const profile of profiles) {
       let slugs: string[] = [];
       try {
@@ -251,64 +269,137 @@ function migrateUserSubjects(db: Database.Database) {
         slugs = [];
       }
       for (const slug of slugs) {
-        enroll.run(profile.user_id, slug);
-        seedRoadmap.run(profile.user_id, slug);
+        await tx.execute({ sql: enrollSql, args: [profile.user_id, slug] });
+        await tx.execute({ sql: seedRoadmapSql, args: [profile.user_id, slug] });
       }
     }
     // Anything studied before My Subjects existed but never enrolled (e.g. a
     // one-off custom subject) must not leak into roadmaps or aggregates.
-    db.exec(
+    await tx.executeMultiple(
       `DELETE FROM roadmap_items
        WHERE subject_id NOT IN (
          SELECT subject_id FROM user_subjects WHERE user_id = roadmap_items.user_id
        )`
     );
-  });
-  tx();
+    await tx.commit();
+  } catch (error) {
+    await tx.rollback().catch(() => {});
+    throw error;
+  }
 }
 
-function seedCurriculum(db: Database.Database) {
-  const count = db.prepare("SELECT COUNT(*) AS n FROM subjects").get() as { n: number };
-  if (count.n > 0) return;
+async function seedCurriculum(client: Client) {
+  const count = (
+    await client.execute("SELECT COUNT(*) AS n FROM subjects")
+  ).rows[0] as unknown as { n: number };
+  if (Number(count?.n ?? 0) > 0) return;
 
-  const insertSubject = db.prepare(
-    `INSERT OR IGNORE INTO subjects (id, slug, name, description, icon, accent, position)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  );
-  const insertTopic = db.prepare(
-    `INSERT OR IGNORE INTO topics (id, subject_id, slug, name, description, position)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  );
-
-  const seed = db.transaction(() => {
-    CURRICULUM.forEach((subject, sIdx) => {
-      const subjectId = `sub-${subject.slug}`;
-      insertSubject.run(
+  const stmts: { sql: string; args: SqlValue[] }[] = [];
+  CURRICULUM.forEach((subject, sIdx) => {
+    const subjectId = `sub-${subject.slug}`;
+    stmts.push({
+      sql: `INSERT OR IGNORE INTO subjects (id, slug, name, description, icon, accent, position)
+            VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      args: [
         subjectId,
         subject.slug,
         subject.name,
         subject.description,
         subject.icon,
         subject.accent,
-        sIdx
-      );
-      subject.topics.forEach((topic, tIdx) => {
-        insertTopic.run(
+        sIdx,
+      ],
+    });
+    subject.topics.forEach((topic, tIdx) => {
+      stmts.push({
+        sql: `INSERT OR IGNORE INTO topics (id, subject_id, slug, name, description, position)
+              VALUES (?, ?, ?, ?, ?, ?)`,
+        args: [
           `top-${subject.slug}-${topic.slug}`,
           subjectId,
           topic.slug,
           topic.name,
           topic.description,
-          tIdx
-        );
+          tIdx,
+        ],
       });
     });
   });
-  seed();
+  await client.batch(stmts, "write");
 }
 
-export const db: Database.Database = g.__learnmateDb ?? openDb();
-if (process.env.NODE_ENV !== "production") g.__learnmateDb = db;
+async function query(sql: string, args: SqlValue[]): Promise<ResultSet> {
+  const { client, ready } = getInstance();
+  await ready;
+  return client.execute({ sql, args });
+}
+
+class Statement {
+  constructor(private readonly sql: string) {}
+
+  async get<T = Record<string, unknown>>(...args: SqlValue[]): Promise<T | undefined> {
+    const rs = await query(this.sql, args);
+    return rs.rows[0] as unknown as T | undefined;
+  }
+
+  async all<T = Record<string, unknown>>(...args: SqlValue[]): Promise<T[]> {
+    const rs = await query(this.sql, args);
+    return rs.rows as unknown as T[];
+  }
+
+  async run(...args: SqlValue[]) {
+    const rs = await query(this.sql, args);
+    return { changes: rs.rowsAffected, lastInsertRowid: rs.lastInsertRowid };
+  }
+}
+
+export type Tx = {
+  run(sql: string, ...args: SqlValue[]): Promise<{ changes: number; lastInsertRowid: number | bigint | undefined }>;
+  get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T | undefined>;
+  all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]): Promise<T[]>;
+  exec(sql: string): Promise<void>;
+};
+
+export const db = {
+  prepare: (sql: string) => new Statement(sql),
+
+  async exec(sql: string): Promise<void> {
+    const { client, ready } = getInstance();
+    await ready;
+    await client.executeMultiple(sql);
+  },
+
+  async transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+    const { client, ready } = getInstance();
+    await ready;
+    const tx = await client.transaction("write");
+    const helpers: Tx = {
+      async run(sql, ...args) {
+        const rs = await tx.execute({ sql, args });
+        return { changes: rs.rowsAffected, lastInsertRowid: rs.lastInsertRowid };
+      },
+      async get<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]) {
+        const rs = await tx.execute({ sql, args });
+        return rs.rows[0] as unknown as T | undefined;
+      },
+      async all<T = Record<string, unknown>>(sql: string, ...args: SqlValue[]) {
+        const rs = await tx.execute({ sql, args });
+        return rs.rows as unknown as T[];
+      },
+      async exec(sql) {
+        await tx.executeMultiple(sql);
+      },
+    };
+    try {
+      const result = await fn(helpers);
+      await tx.commit();
+      return result;
+    } catch (error) {
+      await tx.rollback().catch(() => {});
+      throw error;
+    }
+  },
+};
 
 export type SubjectRow = {
   id: string;
@@ -329,33 +420,37 @@ export type TopicRow = {
   position: number;
 };
 
-export function listSubjects() {
-  const subjects = db
+export async function listSubjects() {
+  const subjects = await db
     .prepare("SELECT * FROM subjects ORDER BY position ASC")
-    .all() as SubjectRow[];
-  const topics = db
+    .all<SubjectRow>();
+  const topics = await db
     .prepare("SELECT * FROM topics ORDER BY position ASC")
-    .all() as TopicRow[];
+    .all<TopicRow>();
   return subjects.map((s) => ({
     ...s,
     topics: topics.filter((t) => t.subject_id === s.id),
   }));
 }
 
-export function getSubject(idOrSlug: string): (SubjectRow & { topics: TopicRow[] }) | null {
-  const subject = db
+export async function getSubject(
+  idOrSlug: string
+): Promise<(SubjectRow & { topics: TopicRow[] }) | null> {
+  const subject = await db
     .prepare("SELECT * FROM subjects WHERE id = ? OR slug = ?")
-    .get(idOrSlug, idOrSlug) as SubjectRow | undefined;
+    .get<SubjectRow>(idOrSlug, idOrSlug);
   if (!subject) return null;
-  const topics = db
+  const topics = await db
     .prepare("SELECT * FROM topics WHERE subject_id = ? ORDER BY position ASC")
-    .all(subject.id) as TopicRow[];
+    .all<TopicRow>(subject.id);
   return { ...subject, topics };
 }
 
-export function findSubjectByName(name: string): (SubjectRow & { topics: TopicRow[] }) | null {
-  const subject = db
+export async function findSubjectByName(
+  name: string
+): Promise<(SubjectRow & { topics: TopicRow[] }) | null> {
+  const subject = await db
     .prepare("SELECT * FROM subjects WHERE lower(name) = lower(?)")
-    .get(name.trim()) as SubjectRow | undefined;
+    .get<SubjectRow>(name.trim());
   return subject ? getSubject(subject.id) : null;
 }

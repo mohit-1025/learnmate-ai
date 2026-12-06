@@ -15,20 +15,20 @@ const schema = z.object({
 
 export const GET = route(async () => {
   const user = await requireApiUser();
-  return NextResponse.json({ profile: getProfile(user.id), name: user.name });
+  return NextResponse.json({ profile: await getProfile(user.id), name: user.name });
 });
 
 export const PATCH = route(async (req) => {
   const user = await requireApiUser();
   const input = await parseBody(req, schema);
-  const current = getProfile(user.id);
+  const current = await getProfile(user.id);
   if (!current) throw new ApiError(400, "Complete onboarding before editing your profile.");
 
   if (input.name && input.name !== user.name) {
-    db.prepare("UPDATE users SET name = ? WHERE id = ?").run(input.name, user.id);
+    await db.prepare("UPDATE users SET name = ? WHERE id = ?").run(input.name, user.id);
   }
 
-  db.prepare(
+  await db.prepare(
     `UPDATE profiles SET education_level = ?, branch = ?, knowledge_level = ?,
        explanation_style = ?, learning_goals = ?, updated_at = datetime('now')
      WHERE user_id = ?`
@@ -41,5 +41,5 @@ export const PATCH = route(async (req) => {
     user.id
   );
 
-  return NextResponse.json({ profile: getProfile(user.id) });
+  return NextResponse.json({ profile: await getProfile(user.id) });
 });

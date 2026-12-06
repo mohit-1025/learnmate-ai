@@ -23,20 +23,20 @@ export const POST = route(
   async (req, ctx: { params: Promise<{ id: string }> }) => {
     const user = await requireApiUser();
     const { id } = await ctx.params;
-    const conversation = db
+    const conversation = await db
       .prepare(
         "SELECT id, subject, topic, title FROM tutor_conversations WHERE id = ? AND user_id = ?"
       )
-      .get(id, user.id) as ConversationRow | undefined;
+      .get<ConversationRow>(id, user.id);
     if (!conversation) throw new ApiError(404, "Conversation not found.");
 
     const input = await parseBody(req, schema);
 
-    const priorRows = db
+    const priorRows = await db
       .prepare(
         "SELECT role, content FROM tutor_messages WHERE conversation_id = ? ORDER BY rowid ASC"
       )
-      .all(id) as { role: string; content: string }[];
+      .all<{ role: string; content: string }>(id);
 
     let content = input.content.trim();
     if (!content) {
@@ -51,22 +51,22 @@ export const POST = route(
     }
 
     const userMessageId = newId();
-    db.prepare(
+    await db.prepare(
       "INSERT INTO tutor_messages (id, conversation_id, role, content, style) VALUES (?, ?, 'user', ?, ?)"
     ).run(userMessageId, id, content, input.style);
 
-    const perf = db
+    const perf = await db
       .prepare(
         "SELECT topic, avg_score FROM topic_performance WHERE user_id = ? AND attempts > 0 ORDER BY avg_score ASC"
       )
-      .all(user.id) as { topic: string; avg_score: number }[];
+      .all<{ topic: string; avg_score: number }>(user.id);
 
     const reply = await generateTutorReply({
       question: content,
       subject: conversation.subject,
       topic: conversation.topic,
       style: input.style,
-      profile: getProfile(user.id),
+      profile: await getProfile(user.id),
       weakTopics: perf.filter((p) => p.avg_score < 65).slice(0, 5).map((p) => ({
         topic: p.topic,
         avg: p.avg_score,
@@ -82,7 +82,7 @@ export const POST = route(
     });
 
     const assistantMessageId = newId();
-    db.prepare(
+    await db.prepare(
       "INSERT INTO tutor_messages (id, conversation_id, role, content, style, source) VALUES (?, ?, 'assistant', ?, ?, ?)"
     ).run(assistantMessageId, id, reply.content, input.style, reply.source);
 
@@ -90,11 +90,11 @@ export const POST = route(
     if (priorRows.length === 0 && /^new conversation$/i.test(conversation.title)) {
       title = truncate(content, 64);
     }
-    db.prepare(
+    await db.prepare(
       "UPDATE tutor_conversations SET title = ?, updated_at = datetime('now') WHERE id = ?"
     ).run(title, id);
 
-    db.prepare(
+    await db.prepare(
       `INSERT INTO activities (id, user_id, kind, title, detail, topic, subject, duration_min)
        VALUES (?, ?, 'tutor', ?, ?, ?, ?, ?)`
     ).run(
@@ -107,26 +107,30 @@ export const POST = route(
       2
     );
 
-    const userRow = db
-      .prepare("SELECT * FROM tutor_messages WHERE id = ?")
-      .get(userMessageId) as {
-      id: string;
-      role: string;
-      content: string;
-      style: string | null;
-      source: string | null;
-      created_at: string;
-    };
-    const assistantRow = db
-      .prepare("SELECT * FROM tutor_messages WHERE id = ?")
-      .get(assistantMessageId) as {
-      id: string;
-      role: string;
-      content: string;
-      style: string | null;
-      source: string | null;
-      created_at: string;
-    };
+    const userRow = (
+      await db
+        .prepare("SELECT * FROM tutor_messages WHERE id = ?")
+        .get<{
+          id: string;
+          role: string;
+          content: string;
+          style: string | null;
+          source: string | null;
+          created_at: string;
+        }>(userMessageId)
+    )!;
+    const assistantRow = (
+      await db
+        .prepare("SELECT * FROM tutor_messages WHERE id = ?")
+        .get<{
+          id: string;
+          role: string;
+          content: string;
+          style: string | null;
+          source: string | null;
+          created_at: string;
+        }>(assistantMessageId)
+    )!;
 
     const toDto = (row: typeof userRow): TutorMessageDto => ({
       id: row.id,

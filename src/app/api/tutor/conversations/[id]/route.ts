@@ -30,16 +30,16 @@ export const GET = route(
     const user = await requireApiUser();
     const { id } = await ctx.params;
 
-    const row = db
+    const row = await db
       .prepare(`${conversationQuery()} WHERE c.id = ? AND c.user_id = ?`)
-      .get(id, user.id) as ConversationRow | undefined;
+      .get<ConversationRow>(id, user.id);
     if (!row) throw new ApiError(404, "Conversation not found.");
 
-    const messages = db
+    const messages = await db
       .prepare(
         "SELECT id, role, content, style, source, created_at FROM tutor_messages WHERE conversation_id = ? ORDER BY rowid ASC"
       )
-      .all(id) as MessageRow[];
+      .all<MessageRow>(id);
 
     const conversation: ConversationSummaryDto = {
       id: row.id,
@@ -69,7 +69,7 @@ export const DELETE = route(
   async (_req, ctx: { params: Promise<{ id: string }> }) => {
     const user = await requireApiUser();
     const { id } = await ctx.params;
-    const result = db
+    const result = await db
       .prepare("DELETE FROM tutor_conversations WHERE id = ? AND user_id = ?")
       .run(id, user.id);
     if (!result.changes) throw new ApiError(404, "Conversation not found.");

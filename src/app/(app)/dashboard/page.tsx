@@ -45,7 +45,7 @@ const ACTIVITY_ICONS: Record<string, React.ReactNode> = {
 export default async function DashboardPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  const data = getDashboardData(user);
+  const data = await getDashboardData(user);
   const firstName = data.user.name.split(" ")[0];
   const { stats } = data;
 

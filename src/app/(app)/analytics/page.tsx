@@ -168,7 +168,7 @@ function ConceptList({ items, empty }: { items: AnalyticsData["strongest"]; empt
 export default async function AnalyticsPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  const data = getAnalyticsData(user);
+  const data = await getAnalyticsData(user);
   const { overview } = data;
   const hasAssessments = overview.totalAssessments > 0;
 

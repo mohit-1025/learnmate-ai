@@ -22,25 +22,25 @@ export const GET = route(async (req: NextRequest) => {
 
   let rows: PerfRow[];
   if (subject && topic) {
-    rows = db
+    rows = await db
       .prepare(
         `SELECT * FROM topic_performance
          WHERE user_id = ? AND subject_name = ? AND topic = ?
          ORDER BY avg_score ASC`
       )
-      .all(user.id, subject, topic) as PerfRow[];
+      .all<PerfRow>(user.id, subject, topic);
   } else if (subject) {
-    rows = db
+    rows = await db
       .prepare(
         "SELECT * FROM topic_performance WHERE user_id = ? AND subject_name = ? ORDER BY avg_score ASC"
       )
-      .all(user.id, subject) as PerfRow[];
+      .all<PerfRow>(user.id, subject);
   } else {
-    rows = db
+    rows = await db
       .prepare(
         "SELECT * FROM topic_performance WHERE user_id = ? ORDER BY avg_score ASC"
       )
-      .all(user.id) as PerfRow[];
+      .all<PerfRow>(user.id);
   }
 
   const target = topic ? rows.find((r) => r.topic === topic) ?? null : null;
