@@ -1,0 +1,26 @@
+node_modules/
+.next/
+out/
+build/
+dist/
+coverage/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Database (persistent user data)
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Misc
+.DS_Store
+*.log
+npm-debug.log*
+.vercel
+*.tsbuildinfo
+next-env.d.ts
