@@ -1,6 +1,10 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import {
+  ArrowDown,
+  ArrowLeft,
   ArrowRight,
+  ArrowUp,
   ArrowUpRight,
   BrainCircuit,
   Check,
@@ -12,6 +16,7 @@ import {
   Lock,
   Map,
   MessageSquareText,
+  RefreshCw,
   Route,
   ScanSearch,
   Sparkles,
@@ -159,7 +164,7 @@ export default function LandingPage() {
                 <CircleCheck size={15} className="text-emerald-500" /> Personalised in minutes
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <CircleCheck size={15} className="text-emerald-500" /> 5 subjects · 38 topics
+                <CircleCheck size={15} className="text-emerald-500" /> Any subject, any level
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <CircleCheck size={15} className="text-emerald-500" /> No credit card
@@ -289,15 +294,68 @@ export default function LandingPage() {
                   next. The more you learn, the more personal it becomes.
                 </p>
               </div>
-              <div className="flex flex-wrap gap-2 lg:max-w-xl lg:justify-end">
-                {LOOP.map((step, i) => (
-                  <div key={step} className="flex items-center gap-2">
-                    <span className="rounded-full border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-bold text-white">
-                      {step}
+              <div
+                className="mx-auto w-full max-w-[560px]"
+                role="img"
+                aria-label="Learning cycle: Assess, Analyse, Personalise, Teach, then Practise, Evaluate, Adapt and back to Assess"
+              >
+                {/* Below sm, the loop folds into a two-column list with step numbers. */}
+                <div className="grid grid-cols-2 gap-2 sm:hidden">
+                  {LOOP.map((step, i) => (
+                    <span
+                      key={step}
+                      className="flex min-w-0 items-center gap-2 rounded-full border border-white/10 bg-white/[0.05] px-3 py-2"
+                    >
+                      <span className="text-[10px] font-bold tabular-nums text-violet-300">
+                        {String(i + 1).padStart(2, "0")}
+                      </span>
+                      <span className="truncate text-xs font-semibold text-white">{step}</span>
                     </span>
-                    {i < LOOP.length - 1 && <span className="text-white/30">→</span>}
+                  ))}
+                  <span className="flex items-center gap-2 rounded-full border border-dashed border-violet-300/40 bg-violet-400/10 px-3 py-2 text-violet-200">
+                    <RefreshCw size={12} />
+                    <span className="text-xs font-semibold">Repeat</span>
+                  </span>
+                </div>
+
+                {/* Snake loop: top row runs left to right, bottom row right to left. */}
+                <div className="relative ml-auto hidden w-fit flex-col sm:flex">
+                  <div className="flex items-center justify-between gap-2">
+                    {LOOP.slice(0, 4).map((step, i) => (
+                      <Fragment key={step}>
+                        {i > 0 && (
+                          <ArrowRight size={14} className="shrink-0 text-white/30" aria-hidden="true" />
+                        )}
+                        <span className="whitespace-nowrap rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-bold text-white">
+                          {step}
+                        </span>
+                      </Fragment>
+                    ))}
                   </div>
-                ))}
+                  <div className="h-6" />
+                  <div className="flex items-center justify-between gap-2">
+                    {[...LOOP.slice(4)].reverse().map((step, i) => (
+                      <Fragment key={step}>
+                        {i > 0 && (
+                          <ArrowLeft size={14} className="shrink-0 text-white/30" aria-hidden="true" />
+                        )}
+                        <span className="whitespace-nowrap rounded-full border border-white/15 bg-white/[0.06] px-3.5 py-2 text-xs font-bold text-white">
+                          {step}
+                        </span>
+                      </Fragment>
+                    ))}
+                  </div>
+                  <ArrowUp
+                    size={14}
+                    className="absolute left-[26px] top-[39px] text-white/30"
+                    aria-hidden="true"
+                  />
+                  <ArrowDown
+                    size={14}
+                    className="absolute right-[26px] top-[39px] text-white/30"
+                    aria-hidden="true"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -345,7 +403,7 @@ export default function LandingPage() {
                 n: "01",
                 icon: Compass,
                 title: "Tell us about you",
-                text: "Share your education level, subjects, goals and how you like explanations. This becomes your learning profile.",
+                text: "Share your education level, goals and how you like explanations. This becomes your learning profile.",
               },
               {
                 n: "02",
@@ -511,7 +569,9 @@ export default function LandingPage() {
               Learn Smarter. Grow Faster. Your Learning, Your Way.
             </p>
             <p className="mt-2 text-xs text-slate-400">
-              Hackathon Track C — LLM Applications · Problem C3: A Tutor for Every Learner
+              Hackathon Track C — LLM Applications
+              <br />
+              Problem C3: A Tutor for Every Learner
             </p>
           </div>
           <div className="grid grid-cols-2 gap-8 text-sm sm:gap-14">
