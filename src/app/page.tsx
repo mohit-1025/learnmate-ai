@@ -569,7 +569,9 @@ export default function LandingPage() {
               Learn Smarter. Grow Faster. Your Learning, Your Way.
             </p>
             <p className="mt-2 text-xs text-slate-400">
-              Hackathon Track C — LLM Applications · Problem C3: A Tutor for Every Learner
+              Hackathon Track C — LLM Applications
+              <br />
+              Problem C3: A Tutor for Every Learner
             </p>
           </div>
           <div className="grid grid-cols-2 gap-8 text-sm sm:gap-14">
