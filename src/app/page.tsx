@@ -159,7 +159,7 @@ export default function LandingPage() {
                 <CircleCheck size={15} className="text-emerald-500" /> Personalised in minutes
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <CircleCheck size={15} className="text-emerald-500" /> 5 subjects · 38 topics
+                <CircleCheck size={15} className="text-emerald-500" /> Any subject, any level
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <CircleCheck size={15} className="text-emerald-500" /> No credit card
@@ -345,7 +345,7 @@ export default function LandingPage() {
                 n: "01",
                 icon: Compass,
                 title: "Tell us about you",
-                text: "Share your education level, subjects, goals and how you like explanations. This becomes your learning profile.",
+                text: "Share your education level, goals and how you like explanations. This becomes your learning profile.",
               },
               {
                 n: "02",
